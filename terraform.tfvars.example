@@ -1,0 +1,14 @@
+# Project Alpha: The Secure Vault
+# Copy to terraform.tfvars and fill in values.
+
+# S3 bucket names must be globally unique.
+bucket_name      = "replace-me-unique-bucket-name"
+
+# Your public IP + /32 (example: "203.0.113.10/32")
+my_ip_cidr       = "replace-me/32"
+
+# Name to create/use in AWS EC2 Key Pairs (region: us-east-2)
+key_name         = "replace-me-key-name"
+
+# Path to your local SSH public key (*.pub)
+public_key_path  = "~/.ssh/id_rsa.pub"
