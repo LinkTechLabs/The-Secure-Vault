@@ -99,10 +99,68 @@ data "aws_ami" "al2023" {
     }
 }
 
+# Network
+resource "aws_vpc" "default" {
+    cidr_block = "10.0.0.0/16"
+}
+
+resource "aws_subnet" "public_subnet" {
+    vpc_id            = aws_vpc.default.id
+    availability_zone = data.aws_availability_zones.available.names[0]
+    cidr_block        = "10.0.1.0/24"
+}
+
+resource "aws_subnet" "private_subnet" {
+    vpc_id            = aws_vpc.default.id
+    availability_zone = data.aws_availability_zones.available.names[0]
+    cidr_block        = "10.0.2.0/24"
+}
+
+resource "aws_route_table" "public" {
+    vpc_id = aws_vpc.default.id
+    route {
+        cidr_block = "0.0.0.0/0"
+        gateway_id = aws_internet_gateway.igw.id
+    }
+}
+
+resource "aws_route_table" "private" {
+    vpc_id = aws_vpc.default.id
+    route {
+        cidr_block = "0.0.0.0/0"
+        nat_gateway_id = aws_nat_gateway.nat.id
+    }
+}
+
+resource "aws_route_table_association" "public" {
+    subnet_id      = aws_subnet.public_subnet.id
+    route_table_id = aws_route_table.public.id
+}
+
+resource "aws_route_table_association" "private" {
+    subnet_id      = aws_subnet.private_subnet.id
+    route_table_id = aws_route_table.private.id
+}
+
+resource "aws_nat_gateway" "nat" {
+    allocation_id = aws_eip.nat.id
+    subnet_id     = aws_subnet.public_subnet.id
+}
+
+resource "aws_eip" "nat" {
+    domain = "vpc"
+}
+
+resource "aws_internet_gateway" "igw" {
+    vpc_id = aws_vpc.default.id
+}
+
+
 # Network controls
-resource "aws_security_group" "ec2_ssh_from_my_ip" {
-    name_prefix = "ssh-from-my-ip-"
-    vpc_id      = data.aws_vpc.default.id
+# Bastion Security Group - allows SSH from your IP
+resource "aws_security_group" "bastion" {
+    name_prefix = "bastion-ssh-"
+    vpc_id      = aws_vpc.default.id
 
     ingress {
         description = "SSH from my IP"
@@ -120,19 +178,55 @@ resource "aws_security_group" "ec2_ssh_from_my_ip" {
     }
 }
 
+# Private Instance Security Group - allows SSH only from bastion
+resource "aws_security_group" "private_instance" {
+    name_prefix = "private-ssh-"
+    vpc_id      = aws_vpc.default.id
+
+    ingress {
+        description = "SSH from bastion only"
+        from_port   = 22
+        to_port     = 22
+        protocol    = "tcp"
+        security_groups = [aws_security_group.bastion.id]
+    }
+
+    egress {
+        from_port   = 0
+        to_port     = 0
+        protocol    = "-1"
+        cidr_blocks = ["0.0.0.0/0"]
+    }
+}
+
 # Compute
+resource "aws_instance" "bastion" {
+    ami = data.aws_ami.al2023.id
+    instance_type = "t3.micro"
+    subnet_id = aws_subnet.public_subnet.id
+    vpc_security_group_ids = [aws_security_group.bastion.id]
+    key_name = aws_key_pair.ec2.key_name
+    associate_public_ip_address = true
+}
+
 resource "aws_instance" "restricted_ec2" {
     ami                         = data.aws_ami.al2023.id
     instance_type               = "t3.micro"
-    subnet_id                   = data.aws_subnet.default.id
-    vpc_security_group_ids      = [aws_security_group.ec2_ssh_from_my_ip.id]
-    associate_public_ip_address = true
+    subnet_id                   = aws_subnet.private_subnet.id
+    vpc_security_group_ids      = [aws_security_group.private_instance.id]
     key_name                    = aws_key_pair.ec2.key_name
 }
 
+
 # Outputs
-output "ec2_public_ip" {
-    value = aws_instance.restricted_ec2.public_ip
+output "bastion_public_ip" {
+    value = aws_instance.bastion.public_ip
+    description = "Public IP for SSH access via bastion host"
+}
+
+output "private_instance_public_ip" {
+    value = aws_instance.restricted_ec2.private_ip
+    description = "Private instance (not directly accessible - use bastion)"
 }
 
 output "s3_bucket_name" {
