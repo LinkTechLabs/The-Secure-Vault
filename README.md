@@ -1,6 +1,10 @@
 # The Secure Vault: VPC Segmentation & Bastion Architecture
 
-A production-ready Terraform project demonstrating **strict network segmentation** and **secure bastion architecture** for enterprise-grade cloud security.
+**Problem.** The default way to stand up a server on AWS (default VPC, public IP, SSH open to the world, an unencrypted bucket beside it) leaves the workload one leaked key or one bad rule away from the internet.
+
+**Approach.** One Terraform stack that builds the isolation in from the first apply: a custom VPC with a public and a private subnet, a bastion in the public subnet that accepts SSH only from one `/32`, a workload instance in the private subnet with no public IP that accepts SSH only from the bastion's security group, a NAT gateway for outbound patching, and an S3 bucket with AES-256 default encryption and every public-access block on.
+
+**Result.** `terraform apply` produces an environment where the private instance cannot be reached from the internet at all, the only way in is one IP through one host, and the bucket cannot be made public by an ACL or policy mistake. `terraform destroy` removes all of it. Checks to run after the apply are under Security Verification below.
 
 ## 🏗️ Architecture Overview
 
@@ -59,22 +63,22 @@ This project deploys a **custom VPC with strict network segmentation**:
    terraform apply
    ```
 
-4. **Access your infrastructure**:
+4. **Access your infrastructure** (ProxyJump keeps the private key on your machine; never copy it to the bastion):
    ```bash
-   # Copy SSH key to bastion
-   scp -i ~/.ssh/id_rsa ~/.ssh/id_rsa ec2-user@$(terraform output -raw bastion_public_ip):~/
-   
-   # SSH to bastion host
+   # SSH to the bastion host
    ssh -i ~/.ssh/id_rsa ec2-user@$(terraform output -raw bastion_public_ip)
-   
-   # From bastion, SSH to private instance
-   ssh -i ~/.ssh/id_rsa ec2-user@$(terraform output -raw private_instance_public_ip)
+
+   # SSH to the private instance through the bastion (load the key into ssh-agent
+   # first, because -i is not passed on to the jump hop)
+   ssh-add ~/.ssh/id_rsa
+   ssh -J ec2-user@$(terraform output -raw bastion_public_ip) \
+       ec2-user@$(terraform output -raw private_instance_public_ip)
    ```
 
 ## 📋 Outputs
 
 - `bastion_public_ip`: Public IP for SSH access via bastion host
-- `private_instance_public_ip`: Private instance IP (use from bastion only)
+- `private_instance_public_ip`: the private instance's **private** IP (the output name is historical; reach it through the bastion)
 - `s3_bucket_name`: Encrypted S3 bucket name
 
 ## 🔧 What We Learned
